@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { User, Phone, Mail, Calendar, Loader2, Camera, ShieldCheck, FileCheck, CheckCircle2, X, UploadCloud } from 'lucide-react';
+import { User, Phone, Mail, Calendar, Loader2, Camera, ShieldCheck, FileCheck, CheckCircle2, X, UploadCloud, LockKeyhole } from 'lucide-react';
 import useAuthStore from '../../store/authStore';
 import useToastStore from '../../store/toastStore';
 import { isValidPhone, isValidEmail } from '../../utils/helpers';
@@ -47,6 +47,7 @@ export default function Register() {
     name: '',
     phone: '',
     email: '',
+    password: '',
     date_of_birth: '',
     govtIdNumber: '',
     govtIdVerified: false,
@@ -65,6 +66,7 @@ export default function Register() {
     if (!form.phone.trim()) e.phone = 'Phone is required';
     else if (!isValidPhone(form.phone)) e.phone = 'Invalid phone number';
     if (form.email && !isValidEmail(form.email)) e.email = 'Invalid email';
+    if (form.password.length < 8) e.password = 'Password must be at least 8 characters';
     if (!form.date_of_birth) e.date_of_birth = 'Date of birth is required';
     if (!form.govtIdVerified) e.govtIdVerified = 'Govt ID verification required';
     if (!form.faceMatchVerified) e.faceMatchVerified = 'AI Face verification required';
@@ -89,16 +91,17 @@ export default function Register() {
       await register({
         name: form.name,
         phone: form.phone,
+        email: form.email.trim() || undefined,
         date_of_birth: form.date_of_birth,
-        role: 'CUSTOMER'
+        password: form.password,
       });
       toast.success('Account created & 21+ Verified successfully!');
-      navigate('/auth/login');
+      navigate('/', { replace: true });
     } catch (error) {
       if (error.response?.status === 403) {
         toast.error('You must be 21 or older to register.');
       } else {
-        toast.error('Registration failed.');
+        toast.error(error.message || 'Registration failed.');
       }
     } finally {
       setIsLoading(false);
@@ -149,6 +152,7 @@ export default function Register() {
           <FormInput icon={User} label="Full Name" value={form.name} onChange={(e) => handleChange('name', e.target.value)} error={errors.name} placeholder="Rupam Bhattacharya" />
           <FormInput icon={Phone} label="Phone Number" value={form.phone} onChange={(e) => handleChange('phone', e.target.value)} error={errors.phone} type="tel" placeholder="9876543210" />
           <FormInput icon={Mail} label="Email (Optional)" value={form.email} onChange={(e) => handleChange('email', e.target.value)} error={errors.email} type="email" placeholder="rupam@example.com" />
+          <FormInput icon={LockKeyhole} label="Password (At least 8 characters)" value={form.password} onChange={(e) => handleChange('password', e.target.value)} error={errors.password} type="password" placeholder="Create a password" />
           
           <FormInput 
             icon={Calendar} 

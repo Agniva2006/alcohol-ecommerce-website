@@ -67,6 +67,11 @@ function PageLoader() {
 function CustomerLayout({ children }) {
   return (
     <div className="min-h-screen flex flex-col bg-dark-100">
+      {import.meta.env.VITE_DEMO_MODE === 'true' && (
+        <div role="status" className="bg-amber-100 px-4 py-2 text-center text-sm font-semibold text-amber-950">
+          Portfolio demo only. Payments use Razorpay test mode; no real alcohol orders are accepted.
+        </div>
+      )}
       <Navbar />
       <main className="flex-grow">{children}</main>
       <Footer />

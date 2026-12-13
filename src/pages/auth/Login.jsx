@@ -1,23 +1,27 @@
 import { useState, useRef, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { Phone, ArrowRight, Loader2, ShieldCheck } from 'lucide-react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Phone, ArrowRight, Loader2, ShieldCheck, LockKeyhole } from 'lucide-react';
 import useAuthStore from '../../store/authStore';
 import useToastStore from '../../store/toastStore';
 
 export default function Login() {
   const navigate = useNavigate();
-  const { loginStep, isLoading, isAuthenticated, sendOtp, verifyOtp, resetLoginStep } = useAuthStore();
+  const location = useLocation();
+  const { loginStep, isLoading, isAuthenticated, sendOtp, verifyOtp, loginWithPassword, resetLoginStep } = useAuthStore();
   const toast = useToastStore();
 
+  const [loginMode, setLoginMode] = useState('otp');
   const [phone, setPhone] = useState('');
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
   const [otp, setOtp] = useState(['', '', '', '']);
   const [resendTimer, setResendTimer] = useState(0);
   const otpRefs = [useRef(), useRef(), useRef(), useRef()];
 
   // Redirect if already authenticated
   useEffect(() => {
-    if (isAuthenticated) navigate('/', { replace: true });
-  }, [isAuthenticated, navigate]);
+    if (isAuthenticated) navigate(location.state?.from || '/', { replace: true });
+  }, [isAuthenticated, location.state, navigate]);
 
   // Reset login step on mount
   useEffect(() => {
@@ -41,8 +45,8 @@ export default function Login() {
 
   const handleSendOtp = async (e) => {
     e.preventDefault();
-    const cleaned = phone.replace(/\s/g, '');
-    if (cleaned.length < 10) {
+    const cleaned = phone.replace(/\D/g, '').slice(-10);
+    if (!/^\d{10}$/.test(cleaned)) {
       toast.error('Please enter a valid 10-digit phone number');
       return;
     }
@@ -74,22 +78,49 @@ export default function Login() {
   const handleVerifyOtp = async (e) => {
     e.preventDefault();
     const otpStr = otp.join('');
-    const cleanedPhone = phone.replace(/\s/g, '');
+    const cleanedPhone = phone.replace(/\D/g, '').slice(-10);
+    if (!/^\d{4}$/.test(otpStr)) {
+      toast.error('Enter the 4-digit OTP');
+      return;
+    }
     try {
       await verifyOtp(otpStr, cleanedPhone);
       toast.success('Logged in successfully!');
-      navigate('/');
+      navigate(location.state?.from || '/', { replace: true });
     } catch (error) {
       toast.error(error.message || 'Invalid OTP. Please try again.');
     }
   };
 
-  const handleResendOtp = () => {
+  const handleResendOtp = async () => {
     if (resendTimer > 0) return;
-    sendOtp(phone.replace(/\s/g, ''));
-    setOtp(['', '', '', '']);
-    setResendTimer(30);
-    toast.info('OTP resent successfully');
+    try {
+      const data = await sendOtp(phone.replace(/\D/g, '').slice(-10));
+      setOtp(['', '', '', '']);
+      setResendTimer(30);
+      toast.info(data?.devOtp ? `OTP resent. Dev OTP: ${data.devOtp}` : 'OTP resent successfully');
+    } catch (error) {
+      toast.error(error.message || 'Could not resend OTP');
+    }
+  };
+
+  const handlePasswordLogin = async (e) => {
+    e.preventDefault();
+    const value = identifier.trim();
+    if (!value || !password) {
+      toast.error('Enter your phone or email and password');
+      return;
+    }
+    try {
+      const credentials = value.includes('@')
+        ? { email: value.toLowerCase(), password }
+        : { phone: value.replace(/\D/g, '').slice(-10), password };
+      await loginWithPassword(credentials);
+      toast.success('Logged in successfully!');
+      navigate(location.state?.from || '/', { replace: true });
+    } catch (error) {
+      toast.error(error.message || 'Could not log in');
+    }
   };
 
   return (
@@ -104,8 +135,33 @@ export default function Login() {
           <p className="text-dark-500 mt-2">Enter your mobile number to continue</p>
         </div>
 
+        <div className="grid grid-cols-2 gap-2 p-1 mb-5 rounded-xl bg-dark-50" role="tablist" aria-label="Login method">
+          <button type="button" role="tab" aria-selected={loginMode === 'otp'} onClick={() => { setLoginMode('otp'); resetLoginStep(); }} className={`py-2.5 rounded-lg text-sm font-semibold transition ${loginMode === 'otp' ? 'bg-white text-primary shadow-sm' : 'text-dark-500'}`}>
+            Phone OTP
+          </button>
+          <button type="button" role="tab" aria-selected={loginMode === 'password'} onClick={() => { setLoginMode('password'); resetLoginStep(); }} className={`py-2.5 rounded-lg text-sm font-semibold transition ${loginMode === 'password' ? 'bg-white text-primary shadow-sm' : 'text-dark-500'}`}>
+            Password
+          </button>
+        </div>
+
+        {loginMode === 'password' && (
+          <form onSubmit={handlePasswordLogin} className="animate-fade-in space-y-4">
+            <div className="relative">
+              <Phone className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-dark-400" />
+              <input type="text" autoComplete="username" value={identifier} onChange={(e) => setIdentifier(e.target.value)} placeholder="Phone number or email" className="w-full pl-12 pr-4 py-4 border-2 border-dark-200 rounded-xl focus:outline-none focus:border-primary" />
+            </div>
+            <div className="relative">
+              <LockKeyhole className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-dark-400" />
+              <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" className="w-full pl-12 pr-4 py-4 border-2 border-dark-200 rounded-xl focus:outline-none focus:border-primary" />
+            </div>
+            <button type="submit" disabled={isLoading} className="w-full bg-primary text-white py-4 rounded-xl font-semibold flex items-center justify-center gap-2 hover:bg-primary-800 transition-colors shadow-premium disabled:opacity-70">
+              {isLoading ? <Loader2 className="w-5 h-5 animate-spin" /> : <>Log in <ArrowRight className="w-5 h-5" /></>}
+            </button>
+          </form>
+        )}
+
         {/* Phone Step */}
-        {loginStep === 'phone' && (
+        {loginMode === 'otp' && loginStep === 'phone' && (
           <form onSubmit={handleSendOtp} className="animate-fade-in">
             <div className="relative mb-6">
               <Phone className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-dark-400" />
@@ -113,7 +169,7 @@ export default function Login() {
               <input
                 type="tel"
                 value={phone}
-                onChange={(e) => setPhone(e.target.value.replace(/[^\d\s]/g, '').slice(0, 12))}
+                onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
                 placeholder="98765 43210"
                 className="w-full pl-[5.5rem] pr-4 py-4 border-2 border-dark-200 rounded-xl focus:outline-none focus:border-primary text-lg tracking-wider"
                 autoFocus
@@ -134,7 +190,7 @@ export default function Login() {
         )}
 
         {/* OTP Step */}
-        {loginStep === 'otp' && (
+        {loginMode === 'otp' && loginStep === 'otp' && (
           <form onSubmit={handleVerifyOtp} className="animate-slide-in-right">
             <div className="mb-2 text-center">
               <p className="text-sm text-dark-500">OTP sent to <span className="font-semibold text-dark-800">+91 {phone}</span></p>

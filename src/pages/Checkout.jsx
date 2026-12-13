@@ -13,6 +13,7 @@ export default function Checkout() {
   const { items, clearCart, getOrderSummary } = useCartStore();
   const user = useAuthStore((s) => s.user);
   const placeOrder = useOrderStore((s) => s.placeOrder);
+  const markOrderPaid = useOrderStore((s) => s.markOrderPaid);
   const toast = useToastStore();
 
   const [paymentMethod, setPaymentMethod] = useState('upi');
@@ -25,6 +26,8 @@ export default function Checkout() {
   const [showRazorpayModal, setShowRazorpayModal] = useState(false);
   const [rzpStep, setRzpStep] = useState('qr'); // 'qr' | 'processing' | 'success'
   const [createdOrderId, setCreatedOrderId] = useState(null);
+  const [createdRazorpayOrderId, setCreatedRazorpayOrderId] = useState(null);
+  const [pendingOrderFingerprint, setPendingOrderFingerprint] = useState(null);
   const [rzpPaymentId, setRzpPaymentId] = useState('');
   const [upiTimer, setUpiTimer] = useState(300);
 
@@ -78,30 +81,44 @@ export default function Checkout() {
         ? `${address.street}, ${address.city}, ${address.state} - ${address.pincode}`
         : user?.addresses?.[selectedAddress]?.address || 'Jalpaiguri Govt Engineering College, Hostel No. 3, Jalpaiguri 735102';
 
-      // 1. Create order in SQLite Database
-      const orderId = await placeOrder({
-        items,
-        address: deliveryAddress,
+      const fingerprint = JSON.stringify({
+        items: items.map((item) => [item.id, item.quantity]),
+        deliveryAddress,
         paymentMethod,
-        summary,
-        customerId: user?.id || 'guest',
       });
+      let orderId = createdOrderId;
+      if (orderId && fingerprint !== pendingOrderFingerprint) {
+        throw new Error('A payment is already pending for your previous checkout. Resume it before changing the cart.');
+      }
 
-      setCreatedOrderId(orderId);
+      // Reuse a pending order on retry so the same cart does not reserve stock twice.
+      if (!orderId) {
+        orderId = await placeOrder({
+          items,
+          address: deliveryAddress,
+          paymentMethod,
+          summary,
+          customerId: user?.id || 'guest',
+        });
+        setCreatedOrderId(orderId);
+        setPendingOrderFingerprint(fingerprint);
+      }
 
-      // 2. Create Razorpay order (live REST when keys configured, else simulator)
+      // 2. The backend creates a gateway order from the saved database total.
       const rzpRes = await api.post('/payment/create-razorpay-order', {
-        amount: summary.total,
         orderId
       });
       const rzp = rzpRes.data;
+      setCreatedRazorpayOrderId(rzp.id);
 
       if (rzp && !rzp.simulator && rzp.keyId) {
-        // Live Razorpay checkout
-        await loadRazorpayScript();
-        if (window.Razorpay) {
-          setIsPlacing(false);
-          const checkout = new window.Razorpay({
+        const scriptLoaded = await loadRazorpayScript();
+        if (!scriptLoaded || !window.Razorpay) {
+          throw new Error('Razorpay Checkout could not load. Please check your connection and retry.');
+        }
+        if (rzp.mode === 'test') toast.info('Razorpay Test Mode: no real money will be charged.');
+        setIsPlacing(false);
+        const checkout = new window.Razorpay({
             key: rzp.keyId,
             amount: rzp.amount,
             currency: rzp.currency || 'INR',
@@ -118,19 +135,26 @@ export default function Checkout() {
                   razorpayPaymentId: response.razorpay_payment_id,
                   razorpaySignature: response.razorpay_signature,
                 });
+                markOrderPaid(orderId);
                 clearCart();
+                setCreatedOrderId(null);
+                setCreatedRazorpayOrderId(null);
+                setPendingOrderFingerprint(null);
                 toast.success('Payment successful!');
                 navigate('/order-tracking');
               } catch (error) {
                 toast.error(error.message || 'Payment verification failed');
               }
             },
-          });
-          checkout.on('payment.failed', () => toast.error('Payment failed. Please retry.'));
-          checkout.open();
-          return;
-        }
+        });
+        checkout.on('payment.failed', (event) => {
+          toast.error(event?.error?.description || 'Payment failed. You can retry checkout.');
+        });
+        checkout.open();
+        return;
       }
+
+      if (rzp && !rzp.simulator) throw new Error('Razorpay is configured but checkout details are incomplete.');
 
       // Simulator gateway modal (dev/demo mode — clearly labelled)
       setIsPlacing(false);
@@ -164,10 +188,14 @@ export default function Checkout() {
     try {
       await api.post('/payment/verify-signature', {
         orderId: createdOrderId,
-        razorpayOrderId: createdOrderId,
+        razorpayOrderId: createdRazorpayOrderId,
         razorpayPaymentId: paymentId,
         razorpaySignature: 'simulator_signature'
       });
+      markOrderPaid(createdOrderId);
+      setCreatedOrderId(null);
+      setCreatedRazorpayOrderId(null);
+      setPendingOrderFingerprint(null);
 
       setTimeout(() => {
         setRzpStep('success');

@@ -1,8 +1,9 @@
 # 🍸 Sip & Savor — AI-Powered Hyperlocal Alcohol E-Commerce
 
-A full-stack, excise-compliant D2C alcohol delivery platform connecting licensed
-West Bengal FL OFF shops with verified 21+ customers, with an **AI sommelier**,
-AI recommendations, and AI demand forecasting built in.
+A full-stack portfolio prototype for an alcohol retail experience, with customer,
+retailer, rider, and admin portals, login/register, Razorpay checkout, and an AI
+sommelier. The public deployment is demo-only: use Razorpay test credentials and
+do not accept or fulfill real alcohol orders.
 
 ## Portals
 
@@ -20,29 +21,33 @@ All protected routes are role-guarded; the API enforces the same roles server-si
 - **Frontend**: React 19, Vite 8, Tailwind 3, Zustand, Axios, Socket.IO client
 - **Backend**: Node 18+, Express 5, Prisma 5, Socket.IO — zero-auth-dependency
   security built on Node `crypto` (HS256 JWT + scrypt password hashing)
-- **Database**: SQLite locally (`DATABASE_URL`); switch `prisma/schema.prisma`
-  provider to `postgresql` + run `prisma migrate deploy` for production Postgres
+- **Database**: PostgreSQL locally and in production (`DATABASE_URL`); the Prisma
+  schema and checked-in migration both use PostgreSQL.
 - **AI**: built-in explainable engine (recommendations, semantic search,
   sommelier chat, demand forecast). Set `AI_API_KEY` (+ optional `AI_BASE_URL` /
   `AI_MODEL`) for an OpenAI-compatible LLM sommelier grounded in the live catalog
-- **Payments**: real Razorpay REST orders + HMAC signature/webhook verification
-  when `RAZORPAY_KEY_ID/SECRET` are set; clearly-labelled simulator otherwise
+- **Payments**: Razorpay order creation + HMAC signature/webhook verification.
+  The production demo requires test keys; live keys require separate merchant
+  activation and business setup. Fake payment simulation is limited to local dev.
 - **SMS**: Fast2SMS when `FAST2SMS_API_KEY` is set; console simulator in dev
 
 ## Quick start
 
 ```bash
-# Backend (terminal 1)
+# Start PostgreSQL and create the app database first:
+# createdb -U postgres sipandsavor
+
+# Backend (terminal 1, PowerShell)
 cd backend
-cp .env.example .env        # set JWT_SECRET + DATABASE_URL
+Copy-Item .env.example .env # set DATABASE_URL password + JWT_SECRET
 npm install
 npx prisma generate
-npx prisma db push
+npx prisma migrate deploy
 npm run seed
 npm run dev                 # http://localhost:5000
 
 # Frontend (terminal 2, repo root)
-cp .env.example .env        # optional; defaults to localhost:5000
+Copy-Item .env.example .env # optional; defaults to localhost:5000
 npm install
 npm run dev                 # http://localhost:5173
 ```
@@ -59,14 +64,16 @@ npm run dev                 # http://localhost:5173
 OTP login sends a real SMS when Fast2SMS is configured; in dev the OTP is
 printed to the backend console and returned as `devOtp`.
 
-## Compliance enforced in code
+## Demo limitations
 
-- 21+ KYC required before ordering (Govt ID checksum + DOB + face-check pipeline)
-- Shop open/closed + trading-hours gate, state dry-day block (`DRY_DAYS`, `DRY_WEEKDAYS`)
-- Geofenced delivery radius per shop, stock checked & decremented in a transaction
-- Excise MRP pricing with tax breakdown, hologram serial + audit log per order
-- Per-order doorstep OTP (SHA-256 stored, SMS-delivered), rider-only verification
-- Rate limiting, security headers, CORS allow-list, role-based ownership checks
+- Registration checks the entered date of birth, but does not verify a real
+  identity document. The ID and face scan screens are demonstrations; face
+  comparison is a local heuristic, not a real biometric service.
+- The seeded catalog and shops are sample data, not licensed merchants or live stock.
+- Do not use this prototype to transact or deliver alcohol. Real operation needs
+  applicable retail and home-delivery permissions, verified sellers, approved
+  age/identity checks, and review of current state rules by qualified counsel.
+- The demo deployment displays a banner and uses Razorpay test mode.
 
 ## API highlights
 
@@ -88,7 +95,7 @@ npm run lint    # syntax check for every backend file
 
 ## Production checklist
 
-1. Postgres: change provider in `backend/prisma/schema.prisma`, set `DATABASE_URL`, `prisma migrate deploy`
+1. Postgres: set `DATABASE_URL` and run `prisma migrate deploy` (schema provider is already PostgreSQL)
 2. Set strong `JWT_SECRET`, `CORS_ORIGIN`, live `RAZORPAY_*` + webhook secret
 3. Configure `FAST2SMS_API_KEY` and (optionally) `AI_API_KEY`
 4. Deploy backend (Render/Railway/EC2 — see `render.yaml`) and frontend (Vercel — see `vercel.json`), set `VITE_API_URL` / `VITE_BACKEND_URL`

@@ -4,6 +4,8 @@
 // limiting, ownership checks, KYC/hours/geofence/dry-day enforcement, stock
 // transactions. Integrations: Razorpay REST (live when keys set, otherwise
 // labelled simulator), Fast2SMS (when key set), AI sommelier/recommendations.
+require('dotenv').config();
+
 const express = require('express');
 const http = require('http');
 const crypto = require('crypto');
@@ -26,6 +28,20 @@ const prisma = new PrismaClient();
 const PORT = process.env.PORT || 5000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 const CORS_ORIGINS = (process.env.CORS_ORIGIN || 'http://localhost:5173,http://localhost:4173').split(',').map((s) => s.trim());
+const DEMO_MODE = process.env.DEMO_MODE === 'true';
+
+if (IS_PROD) {
+  if (!DEMO_MODE) throw new Error('This prototype is restricted to DEMO_MODE in production; live alcohol sales are not supported');
+  const missing = ['DATABASE_URL', 'JWT_SECRET', 'CORS_ORIGIN'].filter((key) => !process.env[key]?.trim());
+  if (missing.length) throw new Error(`Missing required production environment variables: ${missing.join(', ')}`);
+  if (process.env.JWT_SECRET.length < 32) throw new Error('JWT_SECRET must be at least 32 characters in production');
+  if (CORS_ORIGINS.some((origin) => origin === '*' || /localhost|127\.0\.0\.1/i.test(origin))) {
+    throw new Error('CORS_ORIGIN must contain only the deployed frontend origin(s) in production');
+  }
+  if (DEMO_MODE && (!process.env.RAZORPAY_KEY_ID?.startsWith('rzp_test_') || !process.env.RAZORPAY_KEY_SECRET || !process.env.RAZORPAY_WEBHOOK_SECRET)) {
+    throw new Error('DEMO_MODE requires Razorpay test keys and a webhook secret; live payment keys are not allowed');
+  }
+}
 
 // ─── Security headers + CORS ────────────────────────────────────────────────
 app.use((req, res, next) => {
@@ -200,10 +216,19 @@ app.post('/api/auth/send-otp', rateLimit(5), async (req, res) => {
   try {
     const { phone } = req.body || {};
     if (!isValidPhone(phone)) return res.status(400).json({ error: 'Please enter a valid 10-digit Indian mobile number' });
+    if (IS_PROD && !process.env.FAST2SMS_API_KEY) {
+      return res.status(503).json({ error: 'Phone OTP is unavailable. Please use password login.' });
+    }
     const clean = cleanPhone(phone);
     const otp = randomOtp(4);
     otpStore.set(clean, { otpHash: hashValue(otp), expiresAt: Date.now() + 5 * 60 * 1000, attempts: 0 });
-    await smsEngine.sendOtpSms(clean, otp).catch((e) => console.error('[SMS]', e.message));
+    try {
+      await smsEngine.sendOtpSms(clean, otp);
+    } catch (error) {
+      otpStore.delete(clean);
+      console.error('[SMS]', error.message);
+      return res.status(502).json({ error: 'Could not send OTP. Please retry or use password login.' });
+    }
     const body = { success: true, message: `OTP sent to +91 ${clean}`, expiresInSeconds: 300 };
     if (!IS_PROD && !process.env.FAST2SMS_API_KEY) body.devOtp = otp; // dev/simulator only
     return res.json(body);
@@ -258,29 +283,28 @@ app.post('/api/auth/register', rateLimit(5), async (req, res) => {
   try {
     const { name, phone, email, date_of_birth, password } = req.body || {};
     if (!isValidPhone(phone)) return res.status(400).json({ error: 'A valid 10-digit phone number is required' });
+    if (!String(name || '').trim()) return res.status(400).json({ error: 'Name is required' });
     if (email && !isEmail(email)) return res.status(400).json({ error: 'Invalid email address' });
-    let dob = null;
-    if (date_of_birth) {
-      const ageCheck = kycEngine.calculateLegalAge(date_of_birth);
-      if (!ageCheck.isLegal) return res.status(403).json({ error: ageCheck.error, age: ageCheck.age });
-      dob = ageCheck.dob;
-    }
-    if (password && String(password).length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
+    if (!date_of_birth) return res.status(400).json({ error: 'Date of birth is required' });
+    if (!password || String(password).length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
+    const ageCheck = kycEngine.calculateLegalAge(date_of_birth);
+    if (!ageCheck.isLegal) return res.status(403).json({ error: ageCheck.error, age: ageCheck.age });
+    const dob = ageCheck.dob;
     const clean = cleanPhone(phone);
-    let user = await prisma.user.findUnique({ where: { phone: clean } });
+    const existingUser = await prisma.user.findUnique({ where: { phone: clean } });
+    if (existingUser) return res.status(409).json({ error: 'An account already exists for this phone number. Please log in.' });
     const data = {
-      name: name || (user && user.name) || undefined,
+      name: String(name).trim(),
       email: email ? String(email).toLowerCase() : undefined,
-      dateOfBirth: dob || undefined,
-      isKycVerified: Boolean(dob),
-      passwordHash: password ? hashPassword(password) : undefined,
-      kycScore: dob ? 99.8 : undefined,
+      dateOfBirth: dob,
+      isKycVerified: true,
+      passwordHash: hashPassword(password),
+      kycScore: 99.8,
     };
-    user = user
-      ? await prisma.user.update({ where: { id: user.id }, data, include: { addresses: true } })
-      : await prisma.user.create({ data: { ...data, phone: clean, name: name || 'Customer', role: 'CUSTOMER' }, include: { addresses: true } });
+    const user = await prisma.user.create({ data: { ...data, phone: clean, role: 'CUSTOMER' }, include: { addresses: true } });
     return res.status(201).json({ success: true, token: issueToken(user), user: publicUser(user), message: 'Registered & 21+ verification approved.' });
   } catch (error) {
+    if (error.code === 'P2002') return res.status(409).json({ error: 'An account already uses this phone number or email.' });
     console.error('Register error:', error);
     return res.status(500).json({ error: `Registration failed: ${error.message}` });
   }
@@ -620,7 +644,7 @@ app.post('/api/orders', requireAuth(['CUSTOMER', 'ADMIN']), rateLimit(20), async
       }
       const created = await tx.order.create({
         data: {
-          orderNumber, customerId: user.id, shopId: shop.id, status: 'PLACED',
+          orderNumber, customerId: user.id, shopId: shop.id, status: 'PENDING_PAYMENT',
           subtotal: totals.subtotal, exciseTax: totals.totalExciseTax, deliveryFee: totals.deliveryFee,
           platformFee: totals.platformFee, totalAmount: totals.totalAmount,
           deliveryAddress: deliveryAddress || 'Jalpaiguri Govt Engineering College, Hostel No. 3',
@@ -792,9 +816,28 @@ app.post('/api/orders/:id/simulate-gps', requireAuth(['RIDER', 'ADMIN']), async 
 // ─── 6. PAYMENTS ────────────────────────────────────────────────────────────
 app.post('/api/payment/create-razorpay-order', requireAuth(), async (req, res) => {
   try {
-    const { amount, orderId } = req.body || {};
-    const rzpOrder = await paymentEngine.createRazorpayOrder(amount || 400, orderId || 'order_001');
-    res.json(rzpOrder);
+    const { orderId } = req.body || {};
+    if (!orderId) return res.status(400).json({ error: 'Order ID is required' });
+    const order = await prisma.order.findUnique({ where: { id: String(orderId) } });
+    if (!order || order.customerId !== req.user.id) return res.status(404).json({ error: 'Order not found' });
+    if (!['PENDING_PAYMENT', 'PLACED'].includes(order.status)) {
+      return res.status(409).json({ error: 'This order is not awaiting payment' });
+    }
+
+    if (order.razorpayOrderId) {
+      return res.json({
+        id: order.razorpayOrderId,
+        amount: Math.round(order.totalAmount * 100),
+        currency: 'INR',
+        keyId: paymentEngine.isLive() ? process.env.RAZORPAY_KEY_ID : null,
+        simulator: !paymentEngine.isLive(),
+        mode: paymentEngine.mode(),
+      });
+    }
+
+    const rzpOrder = await paymentEngine.createRazorpayOrder(order.totalAmount, order.id);
+    await prisma.order.update({ where: { id: order.id }, data: { razorpayOrderId: rzpOrder.id } });
+    return res.json(rzpOrder);
   } catch (error) {
     console.error('Razorpay error:', error);
     res.status(502).json({ error: 'Razorpay order creation failed' });
@@ -804,20 +847,45 @@ app.post('/api/payment/create-razorpay-order', requireAuth(), async (req, res) =
 app.post('/api/payment/verify-signature', requireAuth(), async (req, res) => {
   try {
     const { orderId, razorpayOrderId, razorpayPaymentId, razorpaySignature } = req.body || {};
-    const verification = paymentEngine.verifyRazorpaySignature(razorpayOrderId || orderId, razorpayPaymentId, razorpaySignature);
+    if (!orderId || !razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
+      return res.status(400).json({ success: false, error: 'Payment verification details are required' });
+    }
+    const order = await prisma.order.findUnique({ where: { id: String(orderId) } });
+    if (!order || order.customerId !== req.user.id) return res.status(404).json({ success: false, error: 'Order not found' });
+    if (order.status === 'PAID' && order.razorpayPaymentId === razorpayPaymentId) {
+      return res.json({ success: true, verified: true, paymentId: razorpayPaymentId, alreadyVerified: true });
+    }
+    if (!['PENDING_PAYMENT', 'PLACED'].includes(order.status)) {
+      return res.status(409).json({ success: false, error: 'This order is not awaiting payment' });
+    }
+    if (order.razorpayOrderId !== razorpayOrderId) {
+      return res.status(400).json({ success: false, error: 'Payment does not match this order' });
+    }
+    const verification = paymentEngine.verifyRazorpaySignature(order.razorpayOrderId, razorpayPaymentId, razorpaySignature);
     if (!verification.isValid) return res.status(400).json({ success: false, error: 'Payment signature verification failed' });
-    let order = null;
-    if (orderId) {
-      order = await prisma.order.findUnique({ where: { id: orderId } }).catch(() => null);
-      if (order && order.status === 'PLACED') {
-        await prisma.order.update({
-          where: { id: orderId },
-          data: { status: 'PAID', razorpayOrderId: razorpayOrderId || null, razorpayPaymentId: razorpayPaymentId || null, razorpaySignature: razorpaySignature || null },
-        });
-        broadcastOrderEvent('order:status_updated', { ...order, status: 'PAID' }, orderId);
+    if (!verification.simulator) {
+      const payment = await paymentEngine.fetchPayment(razorpayPaymentId);
+      if (payment.order_id !== order.razorpayOrderId || payment.amount !== Math.round(order.totalAmount * 100) || payment.currency !== 'INR') {
+        return res.status(400).json({ success: false, error: 'Payment details do not match the order total' });
+      }
+      if (payment.status !== 'captured') {
+        return res.status(409).json({ success: false, error: 'Payment has not been captured yet' });
       }
     }
-    res.json({ success: true, verified: true, paymentId: razorpayPaymentId, simulator: verification.simulator });
+
+    const updated = await prisma.order.updateMany({
+      where: { id: order.id, customerId: req.user.id, status: order.status, razorpayOrderId: order.razorpayOrderId },
+      data: { status: 'PAID', razorpayPaymentId, razorpaySignature },
+    });
+    if (!updated.count) {
+      const current = await prisma.order.findUnique({ where: { id: order.id } });
+      if (current?.status === 'PAID' && current.razorpayPaymentId === razorpayPaymentId) {
+        return res.json({ success: true, verified: true, paymentId: razorpayPaymentId, alreadyVerified: true });
+      }
+      return res.status(409).json({ success: false, error: 'Order payment state changed. Refresh your order.' });
+    }
+    broadcastOrderEvent('order:status_updated', { ...order, status: 'PAID', razorpayPaymentId }, order.id);
+    return res.json({ success: true, verified: true, paymentId: razorpayPaymentId, simulator: verification.simulator });
   } catch (error) {
     console.error('Signature verification error:', error);
     res.status(500).json({ error: 'Signature verification failed' });
@@ -863,7 +931,7 @@ app.post('/api/payment/webhook', async (req, res) => {
     }
 
     if (event === 'payment.captured' || event === 'order.paid') {
-      if (order && order.status === 'PLACED') {
+      if (order && ['PENDING_PAYMENT', 'PLACED'].includes(order.status)) {
         const updated = await prisma.order.update({
           where: { id: order.id },
           data: {
@@ -923,7 +991,7 @@ app.get('/api/retailer/orders', requireAuth(['RETAILER', 'ADMIN']), async (req, 
   const shop = await resolveRetailerShop(req, req.query.shopId);
   if (!shop) return res.status(403).json({ error: 'No shop assigned to this retailer' });
   const orders = await prisma.order.findMany({
-    where: { shopId: shop.id }, orderBy: { createdAt: 'desc' },
+    where: { shopId: shop.id, status: { not: 'PENDING_PAYMENT' } }, orderBy: { createdAt: 'desc' },
     include: { items: { include: { brand: true } }, customer: { select: { id: true, name: true, phone: true } } },
   });
   res.json(orders);
@@ -1276,15 +1344,22 @@ app.get('/api/excise/verify/:hologramId', (req, res) => {
 });
 
 // ─── 11. HEALTH / 404 ───────────────────────────────────────────────────────
-app.get('/api/health', (req, res) => {
-  res.json({
-    status: 'ok', service: 'Sip & Savor API', version: '3.0.0',
-    websockets: 'online', connectedClients: io.engine.clientsCount,
-    payments: paymentEngine.isLive() ? 'razorpay-live' : 'razorpay-simulator',
-    webhook: process.env.RAZORPAY_WEBHOOK_SECRET ? 'configured' : 'not-configured',
-    ai: process.env.AI_API_KEY ? 'llm+local' : 'local-engine',
-    serverTime: new Date().toISOString(),
-  });
+app.get('/api/health', async (req, res) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({
+      status: 'ok', service: 'Sip & Savor API', version: '3.0.0',
+      database: 'connected', websockets: 'online', connectedClients: io.engine.clientsCount,
+      payments: `razorpay-${paymentEngine.mode()}`, demoMode: DEMO_MODE,
+      webhook: process.env.RAZORPAY_WEBHOOK_SECRET ? 'configured' : 'not-configured',
+      sms: process.env.FAST2SMS_API_KEY ? 'configured' : 'password-login-only',
+      ai: process.env.AI_API_KEY ? 'llm+local' : 'local-engine',
+      serverTime: new Date().toISOString(),
+    });
+  } catch (error) {
+    console.error('[Health] Database check failed:', error.message);
+    res.status(503).json({ status: 'degraded', database: 'unavailable' });
+  }
 });
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'API route not found' }));
@@ -1294,6 +1369,6 @@ app.use((err, req, res, next) => {
   res.status(err.status || 500).json({ error: err.message || 'Internal server error' });
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, '0.0.0.0', () => {
   console.log(`🍸 Sip & Savor API running on http://localhost:${PORT} (${IS_PROD ? 'production' : 'development'})`);
 });

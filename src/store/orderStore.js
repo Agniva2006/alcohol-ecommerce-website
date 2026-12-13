@@ -16,7 +16,7 @@ const useOrderStore = create(
             id: o.id,
             orderNumber: o.orderNumber,
             date: new Date(o.createdAt).toISOString().split('T')[0],
-            status: o.status === 'DELIVERED' ? 'delivered' : o.status === 'CANCELLED' ? 'cancelled' : 'confirmed',
+            status: o.status === 'DELIVERED' ? 'delivered' : o.status === 'CANCELLED' ? 'cancelled' : o.status === 'PENDING_PAYMENT' ? 'pending' : 'confirmed',
             rawStatus: o.status,
             total: o.totalAmount,
             deliveryFee: o.deliveryFee ?? 40,
@@ -62,7 +62,7 @@ const useOrderStore = create(
             orderNumber: res.data.order?.orderNumber,
             deliveryOtp: res.data.deliveryOtp || null,
             date: new Date().toISOString().split('T')[0],
-            status: 'confirmed',
+            status: 'pending',
             total: summary.total,
             deliveryFee: summary.deliveryFee,
             platformFee: summary.platformFee,
@@ -91,6 +91,11 @@ const useOrderStore = create(
       },
 
       // ─── Update tracking ───────────────────────────────────────
+      markOrderPaid: (orderId) => set((state) => ({
+        orders: state.orders.map((order) => order.id === orderId ? { ...order, status: 'confirmed' } : order),
+        activeOrder: state.activeOrder?.id === orderId ? { ...state.activeOrder, status: 'confirmed' } : state.activeOrder,
+      })),
+
       advanceTracking: () => {
         set((state) => ({
           trackingStep: Math.min(state.trackingStep + 1, 4),

@@ -1,6 +1,8 @@
 // backend/seed.js
 // Production Seed Engine for Sip & Savor — West Bengal Excise Certified Data
 
+require('dotenv').config();
+
 const { PrismaClient } = require('@prisma/client');
 const { hashPassword } = require('./services/security');
 const prisma = new PrismaClient();
