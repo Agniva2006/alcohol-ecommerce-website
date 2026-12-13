@@ -1,0 +1,40 @@
+services:
+  - type: web
+    name: sip-and-savor-backend
+    env: node
+    plan: free
+    rootDir: backend
+    # Postgres migrations run at build; demo seeding is NEVER part of deploy.
+    # To seed a fresh production DB once, use the Render shell:
+    #   NODE_ENV=production ADMIN_PASSWORD=... npm run seed
+    buildCommand: npm install && npx prisma generate && npx prisma migrate deploy
+    startCommand: node index.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 5000
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      - key: FAST2SMS_API_KEY
+        sync: false
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: AI_MODEL
+        value: llama-3.3-70b-versatile
+      - key: SEED_DEMO
+        value: "false"
+      - key: ADMIN_PASSWORD
+        sync: false
