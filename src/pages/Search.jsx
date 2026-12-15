@@ -1,15 +1,16 @@
-import { useState, useCallback, useRef, useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Search as SearchIcon, X, Clock, SlidersHorizontal } from 'lucide-react';
 import useProductStore from '../store/productStore';
 import api from '../api';
 import ProductCard from '../components/product/ProductCard';
-import { debounce } from '../utils/helpers';
+import LoadingSpinner from '../components/common/LoadingSpinner';
 
 const priceRanges = [
   { label: 'Under ₹500', min: 0, max: 500 },
-  { label: '₹500 – ₹1,000', min: 500, max: 1000 },
-  { label: '₹1,000 – ₹2,500', min: 1000, max: 2500 },
-  { label: '₹2,500 – ₹5,000', min: 2500, max: 5000 },
+  { label: '₹500–₹1,000', min: 500, max: 1000 },
+  { label: '₹1,000–₹2,500', min: 1000, max: 2500 },
+  { label: '₹2,500–₹5,000', min: 2500, max: 5000 },
   { label: '₹5,000+', min: 5000, max: Infinity },
 ];
 
@@ -20,240 +21,165 @@ const sortOptions = [
   { id: 'rating', label: 'Highest Rated' },
 ];
 
+const categoryIcons = { whisky: '🥃', beer: '🍺', rum: '🥃', vodka: '🍸', gin: '🍸', wine: '🍷', brandy: '🥃' };
+
 export default function SearchPage() {
-  const inputRef = useRef(null);
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState([]);
-  const [selectedCategory, setSelectedCategory] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [query, setQuery] = useState(() => searchParams.get('q') || '');
+  const [selectedCategory, setSelectedCategory] = useState(() => (searchParams.get('category') || '').toLowerCase());
   const [selectedPrice, setSelectedPrice] = useState(null);
   const [sortBy, setSortBy] = useState('relevance');
   const [showFilters, setShowFilters] = useState(false);
-  const [recentSearches, setRecentSearches] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('sipandsavor-recent-searches') || '[]'); } catch { return []; }
-  });
   const [categories, setCategories] = useState([]);
+  const [categoriesError, setCategoriesError] = useState(false);
+  const [recentSearches, setRecentSearches] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('sipandsavor-recent-searches') || '[]');
+      return Array.isArray(saved) ? saved.filter((term) => typeof term === 'string').slice(0, 6) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const products = useProductStore((s) => s.products);
+  const isLoading = useProductStore((s) => s.isLoading);
+  const error = useProductStore((s) => s.error);
+  const fetchProducts = useProductStore((s) => s.fetchProducts);
 
   useEffect(() => {
-    api.get('/categories').then((res) => setCategories(res.data)).catch(() => setCategories([]));
+    let active = true;
+    api.get('/categories')
+      .then((res) => { if (active) setCategories(Array.isArray(res.data) ? res.data : []); })
+      .catch(() => { if (active) setCategoriesError(true); });
+    return () => { active = false; };
   }, []);
-
-  const products = useProductStore(s => s.products);
 
   useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
+    setQuery(searchParams.get('q') || '');
+    setSelectedCategory((searchParams.get('category') || '').toLowerCase());
+  }, [searchParams]);
 
-  // Local instant search over the live catalog (server-side AI search powers /products/search)
-  const searchProductsLocal = (q) => {
-    return products.filter(p => 
-      p.name.toLowerCase().includes(q.toLowerCase()) || 
-      (p.brand && p.brand.toLowerCase().includes(q.toLowerCase()))
-    );
+  const filteredResults = useMemo(() => {
+    const normalizedQuery = query.trim().toLocaleLowerCase();
+    let matches = products.filter((product) => {
+      if (!normalizedQuery) return true;
+      return [product.name, product.brand, product.category, product.subCategory]
+        .filter(Boolean)
+        .some((value) => String(value).toLocaleLowerCase().includes(normalizedQuery));
+    });
+
+    if (selectedCategory) matches = matches.filter((product) => String(product.category || '').toLowerCase() === selectedCategory);
+    if (selectedPrice !== null) {
+      const range = priceRanges[selectedPrice];
+      matches = matches.filter((product) => product.price >= range.min && product.price < range.max);
+    }
+    if (sortBy === 'price-asc') matches.sort((a, b) => a.price - b.price);
+    if (sortBy === 'price-desc') matches.sort((a, b) => b.price - a.price);
+    if (sortBy === 'rating') matches.sort((a, b) => (b.rating || 0) - (a.rating || 0));
+    return matches;
+  }, [products, query, selectedCategory, selectedPrice, sortBy]);
+
+  const updateUrl = (nextQuery, nextCategory) => {
+    const params = new URLSearchParams();
+    if (nextQuery.trim()) params.set('q', nextQuery.trim());
+    if (nextCategory) params.set('category', nextCategory);
+    setSearchParams(params);
   };
 
-  const debouncedSearch = useCallback(
-    debounce((q) => {
-      if (q.trim()) {
-        setResults(searchProductsLocal(q));
-        setRecentSearches((prev) => {
-          const next = [q.trim(), ...prev.filter((t) => t.toLowerCase() !== q.trim().toLowerCase())].slice(0, 6);
-          try { localStorage.setItem('sipandsavor-recent-searches', JSON.stringify(next)); } catch { /* storage unavailable */ }
-          return next;
-        });
-      } else {
-        setResults([]);
-      }
-    }, 250),
-    [products]
-  );
-
-  const handleChange = (value) => {
-    setQuery(value);
-    debouncedSearch(value);
+  const rememberSearch = (term) => {
+    const cleanTerm = term.trim();
+    if (!cleanTerm) return;
+    const next = [cleanTerm, ...recentSearches.filter((item) => item.toLowerCase() !== cleanTerm.toLowerCase())].slice(0, 6);
+    setRecentSearches(next);
+    try { localStorage.setItem('sipandsavor-recent-searches', JSON.stringify(next)); } catch { /* Storage may be unavailable. */ }
   };
 
-  const handleRecentSearch = (term) => {
-    setQuery(term);
-    setResults(searchProductsLocal(term));
+  const handleSubmit = (event) => {
+    event.preventDefault();
+    rememberSearch(query);
+    updateUrl(query, selectedCategory);
+  };
+
+  const handleCategoryChange = (category) => {
+    const next = selectedCategory === category ? '' : category;
+    setSelectedCategory(next);
+    updateUrl(query, next);
   };
 
   const clearSearch = () => {
     setQuery('');
-    setResults([]);
-    inputRef.current?.focus();
+    updateUrl('', selectedCategory);
   };
 
-  // Apply filters and sort
-  let filteredResults = query ? [...results] : [...products];
+  const clearFilters = () => {
+    setSelectedPrice(null);
+    setSelectedCategory('');
+    updateUrl(query, '');
+  };
 
-  if (selectedCategory) {
-    filteredResults = filteredResults.filter((p) => p.category === selectedCategory);
-  }
-
-  if (selectedPrice !== null) {
-    const range = priceRanges[selectedPrice];
-    filteredResults = filteredResults.filter((p) => p.price >= range.min && p.price < range.max);
-  }
-
-  switch (sortBy) {
-    case 'price-asc':
-      filteredResults.sort((a, b) => a.price - b.price);
-      break;
-    case 'price-desc':
-      filteredResults.sort((a, b) => b.price - a.price);
-      break;
-    case 'rating':
-      filteredResults.sort((a, b) => b.rating - a.rating);
-      break;
-    default:
-      break;
-  }
-
-  const showEmptySearch = query && filteredResults.length === 0;
-  const showRecentSearches = !query && results.length === 0;
+  const showRecentSearches = !query.trim() && !selectedCategory && selectedPrice === null && recentSearches.length > 0;
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-      {/* Search Bar */}
-      <div className="relative mb-6">
-        <SearchIcon className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-dark-400" />
-        <input
-          ref={inputRef}
-          type="text"
-          value={query}
-          onChange={(e) => handleChange(e.target.value)}
-          placeholder="Search for brands, products, categories..."
-          className="w-full pl-12 pr-12 py-4 bg-white border border-dark-200 rounded-2xl text-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary shadow-card transition-all"
-        />
-        {query && (
-          <button onClick={clearSearch} className="absolute right-4 top-1/2 -translate-y-1/2 text-dark-400 hover:text-dark-600">
-            <X className="w-5 h-5" />
-          </button>
-        )}
-      </div>
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+      <header className="mb-6">
+        <h1 className="text-2xl sm:text-3xl font-display font-bold text-dark-900">Shop the collection</h1>
+        <p className="mt-1 text-sm text-dark-500">Search bottles or narrow the catalog by category and price.</p>
+      </header>
 
-      {/* Filters Toggle */}
-      <div className="flex items-center justify-between mb-4">
+      <form onSubmit={handleSubmit} className="relative mb-6">
+        <SearchIcon className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-dark-400" aria-hidden="true" />
+        <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search by bottle, brand, or category" aria-label="Search products" className="w-full pl-12 pr-24 py-4 bg-white border border-dark-200 rounded-2xl text-base sm:text-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary shadow-card transition-all" />
+        {query && <button type="button" onClick={clearSearch} className="absolute right-16 top-1/2 -translate-y-1/2 p-2 text-dark-400 hover:text-dark-700" aria-label="Clear search"><X className="w-5 h-5" /></button>}
+        <button type="submit" className="absolute right-2 top-1/2 -translate-y-1/2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-white hover:bg-primary-800">Search</button>
+      </form>
+
+      <div className="flex items-center justify-between gap-3 mb-4">
         <div className="flex items-center gap-2">
-          <button
-            onClick={() => setShowFilters(!showFilters)}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-              showFilters ? 'bg-primary text-white' : 'bg-dark-100 text-dark-700 hover:bg-dark-200'
-            }`}
-          >
-            <SlidersHorizontal className="w-4 h-4" /> Filters
-          </button>
-          {(selectedCategory || selectedPrice !== null) && (
-            <button
-              onClick={() => { setSelectedCategory(''); setSelectedPrice(null); }}
-              className="text-sm text-red-500 hover:underline"
-            >
-              Clear filters
-            </button>
-          )}
+          <button type="button" onClick={() => setShowFilters((visible) => !visible)} aria-expanded={showFilters} className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${showFilters ? 'bg-primary text-white' : 'bg-dark-100 text-dark-700 hover:bg-dark-200'}`}><SlidersHorizontal className="w-4 h-4" /> Filters</button>
+          {(selectedCategory || selectedPrice !== null) && <button type="button" onClick={clearFilters} className="text-sm text-red-600 hover:underline">Clear filters</button>}
         </div>
-        <select
-          value={sortBy}
-          onChange={(e) => setSortBy(e.target.value)}
-          className="px-3 py-2 border border-dark-200 rounded-lg text-sm bg-white focus:outline-none focus:border-primary"
-        >
-          {sortOptions.map((opt) => (
-            <option key={opt.id} value={opt.id}>{opt.label}</option>
-          ))}
-        </select>
+        <label className="text-xs sm:text-sm text-dark-600">
+          <span className="sr-only">Sort products</span>
+          <select value={sortBy} onChange={(event) => setSortBy(event.target.value)} className="max-w-[180px] px-3 py-2 border border-dark-200 rounded-lg text-sm bg-white focus:outline-none focus:border-primary">
+            {sortOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+          </select>
+        </label>
       </div>
 
-      {/* Filters Panel */}
       {showFilters && (
-        <div className="bg-white rounded-xl p-5 shadow-card border border-dark-200/50 mb-6 animate-fade-in">
-          <div className="mb-4">
-            <h3 className="text-sm font-semibold text-dark-700 mb-3">Category</h3>
-            <div className="flex flex-wrap gap-2">
-              <button
-                onClick={() => setSelectedCategory('')}
-                className={`px-4 py-1.5 rounded-full text-sm font-medium transition-colors ${
-                  !selectedCategory ? 'bg-primary text-white' : 'bg-dark-100 text-dark-600 hover:bg-dark-200'
-                }`}
-              >
-                All
-              </button>
-              {categories.map((cat) => (
-                <button
-                  key={cat.id}
-                  onClick={() => setSelectedCategory(selectedCategory === cat.id ? '' : cat.id)}
-                  className={`px-4 py-1.5 rounded-full text-sm font-medium transition-colors ${
-                    selectedCategory === cat.id ? 'bg-primary text-white' : 'bg-dark-100 text-dark-600 hover:bg-dark-200'
-                  }`}
-                >
-                  {cat.icon} {cat.name}
-                </button>
-              ))}
-            </div>
+        <section className="bg-white rounded-xl p-5 shadow-card border border-dark-200/50 mb-6" aria-label="Product filters">
+          <h2 className="text-sm font-semibold text-dark-700 mb-3">Category</h2>
+          <div className="flex flex-wrap gap-2 mb-5">
+            <button type="button" onClick={() => handleCategoryChange('')} aria-pressed={!selectedCategory} className={`px-4 py-1.5 rounded-full text-sm font-medium ${!selectedCategory ? 'bg-primary text-white' : 'bg-dark-100 text-dark-600 hover:bg-dark-200'}`}>All</button>
+            {categories.map((category) => <button key={category.id} type="button" onClick={() => handleCategoryChange(category.id)} aria-pressed={selectedCategory === category.id} className={`px-4 py-1.5 rounded-full text-sm font-medium ${selectedCategory === category.id ? 'bg-primary text-white' : 'bg-dark-100 text-dark-600 hover:bg-dark-200'}`}><span aria-hidden="true">{categoryIcons[category.id] || category.icon || '🍷'} </span>{category.name}</button>)}
+            {categoriesError && <p className="text-sm text-red-600" role="status">Categories could not be loaded.</p>}
           </div>
-          <div>
-            <h3 className="text-sm font-semibold text-dark-700 mb-3">Price Range</h3>
-            <div className="flex flex-wrap gap-2">
-              {priceRanges.map((range, i) => (
-                <button
-                  key={i}
-                  onClick={() => setSelectedPrice(selectedPrice === i ? null : i)}
-                  className={`px-4 py-1.5 rounded-full text-sm font-medium transition-colors ${
-                    selectedPrice === i ? 'bg-primary text-white' : 'bg-dark-100 text-dark-600 hover:bg-dark-200'
-                  }`}
-                >
-                  {range.label}
-                </button>
-              ))}
-            </div>
+          <h2 className="text-sm font-semibold text-dark-700 mb-3">Price range</h2>
+          <div className="flex flex-wrap gap-2">
+            {priceRanges.map((range, index) => <button key={range.label} type="button" onClick={() => setSelectedPrice(selectedPrice === index ? null : index)} aria-pressed={selectedPrice === index} className={`px-4 py-1.5 rounded-full text-sm font-medium ${selectedPrice === index ? 'bg-primary text-white' : 'bg-dark-100 text-dark-600 hover:bg-dark-200'}`}>{range.label}</button>)}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* Recent Searches */}
       {showRecentSearches && (
-        <div className="mb-8 animate-fade-in">
-          <h3 className="text-sm font-semibold text-dark-500 uppercase tracking-wider mb-3">Recent Searches</h3>
-          <div className="space-y-1">
-            {recentSearches.map((term, i) => (
-              <button
-                key={i}
-                onClick={() => handleRecentSearch(term)}
-                className="flex items-center gap-3 w-full py-2.5 px-3 rounded-lg hover:bg-dark-50 transition-colors text-left"
-              >
-                <Clock className="w-4 h-4 text-dark-400" />
-                <span className="text-dark-700">{term}</span>
-              </button>
-            ))}
+        <section className="mb-8" aria-label="Recent searches">
+          <h2 className="text-sm font-semibold text-dark-500 uppercase tracking-wider mb-3">Recent searches</h2>
+          <div className="flex flex-wrap gap-2">
+            {recentSearches.map((term) => <button key={term} type="button" onClick={() => { setQuery(term); updateUrl(term, selectedCategory); }} className="inline-flex items-center gap-2 py-2 px-3 rounded-full bg-white border border-dark-200 hover:border-primary text-sm text-dark-700"><Clock className="w-4 h-4 text-dark-400" />{term}</button>)}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* Results Count */}
-      {(query || selectedCategory || selectedPrice !== null) && !showEmptySearch && (
-        <p className="text-sm text-dark-500 mb-4">
-          {filteredResults.length} product{filteredResults.length !== 1 ? 's' : ''} found
-          {query && <span className="font-medium"> for "{query}"</span>}
-        </p>
-      )}
+      <p className="text-sm text-dark-500 mb-4" aria-live="polite">{isLoading ? 'Loading catalog…' : `${filteredResults.length} ${filteredResults.length === 1 ? 'product' : 'products'} found`}{query.trim() && <span className="font-medium"> for “{query.trim()}”</span>}</p>
 
-      {/* Empty State */}
-      {showEmptySearch && (
-        <div className="text-center py-16 animate-fade-in">
-          <SearchIcon className="w-16 h-16 text-dark-300 mx-auto mb-4" />
-          <h3 className="text-lg font-semibold text-dark-700 mb-1">No products found</h3>
-          <p className="text-dark-500 text-sm">Try a different search term or adjust your filters.</p>
-        </div>
-      )}
-
-      {/* Results Grid */}
-      {filteredResults.length > 0 && (
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-6">
-          {filteredResults.map((product, i) => (
-            <div key={product.id} className="animate-fade-in" style={{ animationDelay: `${i * 0.03}s` }}>
-              <ProductCard product={product} />
-            </div>
-          ))}
-        </div>
+      {isLoading && products.length === 0 ? (
+        <div className="py-12"><LoadingSpinner size="lg" text="Loading the catalog…" /></div>
+      ) : error && products.length === 0 ? (
+        <div className="text-center py-16 rounded-2xl bg-white border border-dark-100"><h2 className="text-lg font-semibold text-dark-800 mb-2">The catalog couldn’t load</h2><p className="text-dark-500 text-sm mb-4">{error}</p><button type="button" onClick={fetchProducts} className="rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-white hover:bg-primary-800">Try again</button></div>
+      ) : filteredResults.length > 0 ? (
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-6">{filteredResults.map((product) => <ProductCard key={product.id} product={product} />)}</div>
+      ) : (
+        <div className="text-center py-16 rounded-2xl bg-white border border-dark-100"><SearchIcon className="w-12 h-12 text-dark-300 mx-auto mb-4" aria-hidden="true" /><h2 className="text-lg font-semibold text-dark-700 mb-1">No matching products</h2><p className="text-dark-500 text-sm">Try another search or clear one of the filters.</p>{(selectedCategory || selectedPrice !== null) && <button type="button" onClick={clearFilters} className="mt-4 text-primary font-semibold hover:underline">Clear filters</button>}</div>
       )}
     </div>
   );

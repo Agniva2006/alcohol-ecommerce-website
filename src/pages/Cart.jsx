@@ -104,7 +104,8 @@ export default function Cart() {
                       <span className="px-4 text-sm font-semibold min-w-[2rem] text-center">{item.quantity}</span>
                       <button
                         onClick={() => updateQuantity(item.id, item.quantity + 1)}
-                        className="p-2 hover:bg-dark-50 transition-colors"
+                        disabled={Number.isFinite(Number(item.stock)) && item.quantity >= Number(item.stock)}
+                        className="p-2 hover:bg-dark-50 transition-colors disabled:cursor-not-allowed disabled:opacity-40"
                         aria-label="Increase quantity"
                       >
                         <Plus className="w-3.5 h-3.5" />

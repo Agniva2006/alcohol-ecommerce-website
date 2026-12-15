@@ -1,20 +1,20 @@
 import { Link } from 'react-router-dom';
-import { Mail, Phone, MapPin, ShieldCheck } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
 
 const quickLinks = [
   { label: 'Home', path: '/' },
   { label: 'Cart', path: '/cart' },
   { label: 'Wishlist', path: '/wishlist' },
-  { label: 'Order History', path: '/orders' },
+  { label: 'Order History', path: '/order-history' },
   { label: 'Profile', path: '/profile' },
 ];
 
 const categories = [
-  { label: 'Whisky', path: '/?category=whisky' },
-  { label: 'Beer', path: '/?category=beer' },
-  { label: 'Wine', path: '/?category=wine' },
-  { label: 'Vodka', path: '/?category=vodka' },
-  { label: 'Rum', path: '/?category=rum' },
+  { label: 'Whisky', path: '/search?category=whisky' },
+  { label: 'Beer', path: '/search?category=beer' },
+  { label: 'Wine', path: '/search?category=wine' },
+  { label: 'Vodka', path: '/search?category=vodka' },
+  { label: 'Rum', path: '/search?category=rum' },
 ];
 
 const legalLinks = [
@@ -46,8 +46,7 @@ function Footer() {
             </Link>
 
             <p className="text-dark-400 text-sm leading-relaxed mb-5 max-w-xs">
-              India's premium alcohol delivery platform. Browse, order, and
-              enjoy responsibly — delivered to your doorstep.
+              Sip & Savor is a portfolio demo. Product listings and checkout are for demonstration only.
             </p>
 
             {/* 21+ badge */}
@@ -100,40 +99,12 @@ function Footer() {
           {/* ── Column 4: Contact & Legal ────────────────── */}
           <div>
             <h4 className="text-white font-display font-semibold text-sm uppercase tracking-wider mb-5">
-              Contact & Legal
+              Demo & Policies
             </h4>
 
-            {/* Contact info */}
-            <ul className="space-y-3 mb-6" role="list">
-              <li>
-                <a
-                  href="mailto:support@sipandsavor.in"
-                  className="flex items-center gap-2.5 text-dark-400 text-sm hover:text-accent transition-colors duration-200"
-                >
-                  <Mail size={15} className="flex-shrink-0" />
-                  <span>support@sipandsavor.in</span>
-                </a>
-              </li>
-              <li>
-                <a
-                  href="tel:+911800123456"
-                  className="flex items-center gap-2.5 text-dark-400 text-sm hover:text-accent transition-colors duration-200"
-                >
-                  <Phone size={15} className="flex-shrink-0" />
-                  <span>1800-123-456</span>
-                </a>
-              </li>
-              <li>
-                <div className="flex items-start gap-2.5 text-dark-400 text-sm">
-                  <MapPin size={15} className="flex-shrink-0 mt-0.5" />
-                  <span>
-                    123 MG Road, Bangalore,
-                    <br />
-                    Karnataka 560001
-                  </span>
-                </div>
-              </li>
-            </ul>
+            <p className="mb-6 max-w-xs text-sm leading-relaxed text-dark-400">
+              This portfolio demo does not accept real orders or payments.
+            </p>
 
             {/* Legal links */}
             <ul className="space-y-2.5" role="list">
@@ -156,7 +127,7 @@ function Footer() {
       <div className="border-t border-white/5">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col md:flex-row items-center justify-between gap-4">
           <div className="flex flex-col sm:flex-row items-center gap-4 text-dark-500 text-xs">
-            <span>© {currentYear} Sip & Savor. All rights reserved.</span>
+            <span>© {currentYear} Sip & Savor. Portfolio demonstration.</span>
             <div className="flex gap-4">
               <Link to="/retailer/login" className="hover:text-accent transition-colors">Partner with Us</Link>
               <Link to="/delivery/login" className="hover:text-accent transition-colors">Drive with Us</Link>

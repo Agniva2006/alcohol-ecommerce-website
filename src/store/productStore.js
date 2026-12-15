@@ -4,15 +4,17 @@ import api from '../api';
 const useProductStore = create((set, get) => ({
   products: [],
   isLoading: false,
+  error: null,
 
   fetchProducts: async () => {
-    set({ isLoading: true });
+    set({ isLoading: true, error: null });
     try {
       const res = await api.get('/products');
+      if (!Array.isArray(res.data)) throw new Error('The catalog response was invalid.');
       set({ products: res.data, isLoading: false });
     } catch (error) {
       console.error('Failed to fetch products', error);
-      set({ isLoading: false });
+      set({ isLoading: false, error: error.message || 'Could not load the product catalog.' });
     }
   },
 

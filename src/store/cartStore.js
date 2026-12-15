@@ -48,6 +48,10 @@ const useCartStore = create(
           get().removeItem(id);
           return;
         }
+        const currentItem = get().items.find((item) => item.id === id);
+        const maxStock = Number(currentItem?.stock);
+        if (Number.isFinite(maxStock) && maxStock >= 0) quantity = Math.min(quantity, maxStock);
+        if (quantity < 1) return;
         set((state) => ({
           items: state.items.map((item) =>
             item.id === id ? { ...item, quantity } : item

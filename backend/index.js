@@ -389,22 +389,15 @@ app.post('/api/kyc/verify-document', requireAuth(), async (req, res) => {
 });
 
 // ─── 3. SHOPS & CATALOG ─────────────────────────────────────────────────────
-function deterministicRating(brand) {
-  let h = 0;
-  for (const ch of String(brand.id)) h = (h * 31 + ch.charCodeAt(0)) % 9973;
-  return { rating: Math.round((4.0 + (h % 90) / 100) * 10) / 10, reviewCount: 40 + (h % 220) };
-}
-
 function formatProduct(brand, inv, realRating) {
   const price = inv?.customPrice ?? brand.mrp;
-  const stock = inv ? inv.stock : 45;
-  const inStock = inv ? inv.status === 'IN_STOCK' && stock > 0 : true;
-  const fallback = deterministicRating(brand);
+  const stock = inv?.stock ?? 0;
+  const inStock = Boolean(inv && inv.status === 'IN_STOCK' && stock > 0);
   return {
     id: brand.id, name: brand.name, brand: brand.name.split(' ')[0],
     volume: brand.size, volumeMl: brand.volumeMl, abv: brand.abv,
     mrp: brand.mrp, price,
-    originalPrice: brand.mrp > 0 ? Math.round(brand.mrp * 1.15) : 0,
+    originalPrice: brand.mrp > price ? brand.mrp : null,
     discount: price < brand.mrp ? Math.round(((brand.mrp - price) / brand.mrp) * 100) : 0,
     category: brand.category.toLowerCase(), subCategory: brand.subCategory || '',
     segment: brand.segment || 'Premium', inStock, stock,
@@ -413,11 +406,11 @@ function formatProduct(brand, inv, realRating) {
     manufacturer: brand.manufacturer, exciseCode: brand.exciseCode,
     taxBreakdown: taxEngine.calculateExciseBreakdown(price, brand.category, brand.volumeMl, brand.abv),
     storeId: inv?.shopId || 'SH-JPG-001',
-    rating: realRating?.avg ?? fallback.rating,
-    reviewCount: realRating?.count ?? fallback.reviewCount,
+    rating: realRating?.avg ?? null,
+    reviewCount: realRating?.count ?? 0,
     isExciseCertified: true,
-    tags: fallback.rating >= 4.6 ? ['bestseller'] : [],
-    featured: fallback.rating >= 4.5,
+    tags: [],
+    featured: false,
   };
 }
 

@@ -25,6 +25,7 @@ const Profile = lazy(() => import('./pages/Profile'));
 const Search = lazy(() => import('./pages/Search'));
 const Sommelier = lazy(() => import('./pages/Sommelier'));
 const NotFound = lazy(() => import('./pages/NotFound'));
+const Policies = lazy(() => import('./pages/Policies'));
 const Login = lazy(() => import('./pages/auth/Login'));
 const Register = lazy(() => import('./pages/auth/Register'));
 
@@ -116,6 +117,9 @@ function App() {
           <Route path="/ai-sommelier" element={cust(<Sommelier />)} />
           <Route path="/auth/login" element={cust(<Login />)} />
           <Route path="/auth/register" element={cust(<Register />)} />
+          <Route path="/terms" element={cust(<Policies />)} />
+          <Route path="/privacy" element={cust(<Policies />)} />
+          <Route path="/refund-policy" element={cust(<Policies />)} />
 
           {/* ── Customer (authenticated) ── */}
           <Route path="/cart" element={cust(<Cart />)} />

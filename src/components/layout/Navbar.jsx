@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Search,
   Heart,
@@ -28,6 +28,7 @@ function Navbar() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isPortalsOpen, setIsPortalsOpen] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation();
 
   const { items: cartItems } = useCartStore();
   const totalItems = cartItems.reduce((sum, item) => sum + item.quantity, 0);
@@ -49,11 +50,11 @@ function Navbar() {
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
-  // Close mobile menu & portals on route change
+  // Close overlays whenever navigation changes.
   useEffect(() => {
     setIsMobileMenuOpen(false);
     setIsPortalsOpen(false);
-  }, [navigate]);
+  }, [location.pathname, location.search]);
 
   // Lock body scroll when mobile menu is open
   useEffect(() => {
