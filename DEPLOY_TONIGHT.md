@@ -16,7 +16,8 @@ GitHub version.
 Create a PostgreSQL database with a provider that gives a TLS connection string,
 then create the Render Blueprint from `render.yaml`. Set these Render secrets:
 
-- `DATABASE_URL`: hosted PostgreSQL URL (include the provider's required TLS option)
+- `DATABASE_URL`: Neon pooled PostgreSQL URL (hostname includes `-pooler`)
+- `DIRECT_URL`: Neon direct PostgreSQL URL (disable pooling in Neon Connect; include TLS)
 - `JWT_SECRET`: a random value of at least 32 characters
 - `CORS_ORIGIN`: the exact HTTPS Vercel site origin, with no trailing slash
 - `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`: Razorpay **test** credentials
@@ -29,6 +30,8 @@ Fast2SMS credentials unless that provider is set up for this account; without
 them password login and registration work, while phone OTP returns unavailable.
 Never paste secrets into Vercel or frontend variables.
 
+Prisma Client uses `DATABASE_URL` for app queries, while `DIRECT_URL` is used by
+Prisma migrations. For local PostgreSQL, both can point to the same database.
 Render runs the checked-in PostgreSQL migration during the build and checks
 `/api/health`, which reports unhealthy if PostgreSQL is unreachable. After the
 first successful deploy, run `npm run seed` once from the Render shell to load

@@ -39,7 +39,7 @@ All protected routes are role-guarded; the API enforces the same roles server-si
 
 # Backend (terminal 1, PowerShell)
 cd backend
-Copy-Item .env.example .env # set DATABASE_URL password + JWT_SECRET
+Copy-Item .env.example .env # set DATABASE_URL, DIRECT_URL + JWT_SECRET
 npm install
 npx prisma generate
 npx prisma migrate deploy
